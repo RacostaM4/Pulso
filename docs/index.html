@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pulso — Autenticador 2FA 100% Offline | Noctua Security</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="wrap">
+    <span class="badge">Noctua Security · 0 red · AES-256-GCM</span>
+    <h1>Pulso</h1>
+    <p class="muted">Autenticador 2FA TOTP/HOTP 100% offline para Android, inspirado en la transparencia y control local de Aegis.</p>
+
+    <section class="card">
+      <h2>Privacidad desde la arquitectura</h2>
+      <ul>
+        <li><strong>Sin permiso INTERNET</strong> en el manifiesto de Android.</li>
+        <li><strong>Bóveda cifrada localmente</strong> con AES-256-GCM y llave respaldada por <code>AndroidKeyStore</code>.</li>
+        <li><strong>Respaldos portables <code>.noctua2fa</code></strong> protegidos con PBKDF2-HMAC-SHA256 (310,000 iteraciones).</li>
+        <li><strong>Escaneo QR offline</strong> con CameraX + ZXing Core.</li>
+        <li><strong>Importación directa</strong> de JSON plano de Aegis Authenticator (<code>db.entries</code>).</li>
+      </ul>
+      <p>
+        <a href="privacy.html">Política de Privacidad (LFPDPPP)</a> ·
+        <a href="https://github.com/RacostaM4/Pulso">Código fuente en GitHub</a>
+      </p>
+    </section>
+
+    <footer>
+      Noctua Security · Responsable: René Omar Acosta · Allende, Coahuila, México · soporte@noctuasecurity.org
+    </footer>
+  </main>
+</body>
+</html>
