@@ -240,7 +240,7 @@ class MainActivity : FragmentActivity() {
     private fun buildPulsoAboutConfig(): NoctuaAboutConfig = NoctuaAboutConfig(
         brand = NoctuaAppBrand.PULSO,
         appName = "Pulso",
-        versionName = "0.1.0",
+        versionName = "0.1.0-alpha",
         versionCode = 1,
         securityBadgeEs = "Nivel 1 · 100% Offline · AES-256-GCM · 0 red",
         securityBadgeEn = "Level 1 · 100% Offline · AES-256-GCM · 0 network",
