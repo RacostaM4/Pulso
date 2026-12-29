@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.noctuasilens.autenticador.domain.model.PulsoLanguage
 import com.noctuasilens.autenticador.domain.model.PulsoSettings
+import com.noctuasilens.core.crypto.DuressPinManager
+import com.noctuasilens.core.crypto.DuressPinRecord
 import com.noctuasilens.core.design.NoctuaThemeMode
 import com.noctuasilens.core.design.designsystem.NoctuaPersonality
 import java.util.Locale
@@ -31,6 +33,7 @@ class PulsoSettingsStore(context: Context) {
             ?.let { raw -> runCatching { NoctuaPersonality.valueOf(raw) }.getOrNull() }
             ?: NoctuaPersonality.CLASSIC
 
+        val pinRecord = loadPinRecord()
         return PulsoSettings(
             language = language,
             themeMode = themeMode,
@@ -42,6 +45,8 @@ class PulsoSettingsStore(context: Context) {
             flagSecureEnabled = prefs.getBoolean(KEY_FLAG_SECURE, true),
             onboardingCompleted = prefs.getBoolean(KEY_ONBOARDING_DONE, false),
             spotlightTourCompleted = prefs.getBoolean(KEY_SPOTLIGHT_DONE, false),
+            timeOffsetSeconds = prefs.getInt(KEY_TIME_OFFSET_S, 0).coerceIn(-120, 120),
+            hasPinConfigured = pinRecord != null,
         )
     }
 
@@ -57,6 +62,22 @@ class PulsoSettingsStore(context: Context) {
             .putBoolean(KEY_FLAG_SECURE, settings.flagSecureEnabled)
             .putBoolean(KEY_ONBOARDING_DONE, settings.onboardingCompleted)
             .putBoolean(KEY_SPOTLIGHT_DONE, settings.spotlightTourCompleted)
+            .putInt(KEY_TIME_OFFSET_S, settings.timeOffsetSeconds.coerceIn(-120, 120))
+            .apply()
+    }
+
+    fun loadPinRecord(): DuressPinRecord? =
+        DuressPinManager.decode(prefs.getString(KEY_PIN_RECORD, null))
+
+    fun savePinRecord(record: DuressPinRecord) {
+        prefs.edit()
+            .putString(KEY_PIN_RECORD, DuressPinManager.encode(record))
+            .apply()
+    }
+
+    fun clearPinRecord() {
+        prefs.edit()
+            .remove(KEY_PIN_RECORD)
             .apply()
     }
 
@@ -72,5 +93,7 @@ class PulsoSettingsStore(context: Context) {
         private const val KEY_FLAG_SECURE = "flag_secure"
         private const val KEY_ONBOARDING_DONE = "onboarding_done"
         private const val KEY_SPOTLIGHT_DONE = "spotlight_done"
+        private const val KEY_TIME_OFFSET_S = "time_offset_s"
+        private const val KEY_PIN_RECORD = "duress_pin_record_v1"
     }
 }

@@ -15,17 +15,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
@@ -37,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,32 +56,42 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.noctuasilens.autenticador.data.export.RecoverySheetPdfGenerator
+import com.noctuasilens.autenticador.domain.TwoFaImportResult
+import com.noctuasilens.autenticador.domain.model.OtpEntry
 import com.noctuasilens.autenticador.domain.model.PulsoLanguage
 import com.noctuasilens.autenticador.domain.model.PulsoSettings
 import com.noctuasilens.autenticador.ui.PulsoStrings
+import com.noctuasilens.core.crypto.AndroidKeyStoreProvider
+import com.noctuasilens.core.crypto.HardwareSecurityTier
 import com.noctuasilens.core.design.NoctuaThemeMode
 import com.noctuasilens.core.design.NoctuaThemeTokens
 import com.noctuasilens.core.design.designsystem.NoctuaGroupedSurface
 import com.noctuasilens.core.design.designsystem.NoctuaHalftoneBackground
+import com.noctuasilens.core.design.designsystem.NoctuaHardwareSecurityBadge
 import com.noctuasilens.core.design.designsystem.NoctuaListRow
 import com.noctuasilens.core.design.designsystem.NoctuaPanel
 import com.noctuasilens.core.design.designsystem.NoctuaPersonality
 import com.noctuasilens.core.design.designsystem.NoctuaPersonalitySelector
 import com.noctuasilens.core.design.designsystem.NoctuaSectionHeader
+import com.noctuasilens.core.design.designsystem.NoctuaSecurityBadgeLevel
 import com.noctuasilens.core.design.designsystem.NoctuaSegmentedFilter
 import com.noctuasilens.core.design.designsystem.NoctuaSurfaceDivider
 import com.noctuasilens.core.security.BiometricCapability
 import com.noctuasilens.core.security.BiometricLockHelper
+import kotlin.math.roundToInt
 
 private enum class BackupDialogMode {
     EXPORT,
@@ -84,6 +102,7 @@ private enum class BackupDialogMode {
 @Composable
 fun PulsoSettingsScreen(
     settings: PulsoSettings,
+    entries: List<OtpEntry> = emptyList(),
     entryCount: Int,
     strings: PulsoStrings,
     onBack: () -> Unit,
@@ -95,9 +114,13 @@ fun PulsoSettingsScreen(
     onClipboardClearChange: (Int) -> Unit,
     onHideCodesToggle: (Boolean) -> Unit,
     onFlagSecureToggle: (Boolean) -> Unit,
+    onTimeOffsetChange: (Int) -> Unit = {},
+    onConfigurePins: (CharArray, CharArray?) -> Boolean = { _, _ -> false },
+    onClearPins: () -> Unit = {},
     onExportBackup: (CharArray) -> ByteArray,
     onImportBackup: (ByteArray, CharArray) -> Int,
     onImportAegisJson: (String) -> Int,
+    onImportUniversal: (String) -> TwoFaImportResult = { error("Not wired") },
     onReplayGuide: () -> Unit,
     onOpenAbout: () -> Unit,
     modifier: Modifier = Modifier,
@@ -107,10 +130,19 @@ fun PulsoSettingsScreen(
     val biometricReady = remember {
         BiometricLockHelper.checkCapability(context) == BiometricCapability.AVAILABLE
     }
+    val hardwareBadgeLevel = remember {
+        when (AndroidKeyStoreProvider.detectDeviceHardwareTier(context)) {
+            HardwareSecurityTier.STRONGBOX -> NoctuaSecurityBadgeLevel.STRONGBOX
+            HardwareSecurityTier.TEE_HARDWARE -> NoctuaSecurityBadgeLevel.TEE_HARDWARE
+            HardwareSecurityTier.SOFTWARE -> NoctuaSecurityBadgeLevel.SOFTWARE
+            HardwareSecurityTier.UNKNOWN -> NoctuaSecurityBadgeLevel.UNKNOWN
+        }
+    }
 
     var pendingBackupMode by remember { mutableStateOf<BackupDialogMode?>(null) }
     var pendingExportPassphrase by remember { mutableStateOf<CharArray?>(null) }
     var pendingImportBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var showPinDialog by remember { mutableStateOf(false) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -161,6 +193,45 @@ fun PulsoSettingsScreen(
             Toast.makeText(context, strings.aegisImportSuccess(count), Toast.LENGTH_SHORT).show()
         }.onFailure {
             Toast.makeText(context, strings.aegisImportError, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val importUniversalLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() } ?: error("Cannot read file")
+            onImportUniversal(raw)
+        }.onSuccess { result ->
+            Toast.makeText(
+                context,
+                strings.importUniversalSuccess(result.entries.size, result.format.name),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }.onFailure {
+            Toast.makeText(context, strings.importUniversalError, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val isEnglish = settings.language == PulsoLanguage.EN
+        runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                RecoverySheetPdfGenerator.writeRecoveryPdf(
+                    entries = entries,
+                    outputStream = out,
+                    isEnglish = isEnglish,
+                )
+            } ?: error("Cannot open output stream")
+        }.onSuccess {
+            Toast.makeText(context, strings.exportPdfSuccess(entries.size), Toast.LENGTH_SHORT).show()
+        }.onFailure {
+            Toast.makeText(context, strings.exportPdfError, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -300,6 +371,35 @@ fun PulsoSettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NoctuaSectionHeader(title = strings.settingsSectionSecurity)
                     NoctuaGroupedSurface {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = strings.hardwareSecurityLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = colors.textPrimary,
+                                )
+                            }
+                            NoctuaHardwareSecurityBadge(
+                                level = hardwareBadgeLevel,
+                                isEnglish = isEnglish,
+                            )
+                        }
+                        NoctuaSurfaceDivider(startIndent = 16.dp)
                         NoctuaListRow(
                             title = strings.biometricLockLabel,
                             subtitle = if (biometricReady) strings.biometricLockSubtitle else strings.biometricUnavailable,
@@ -319,6 +419,25 @@ fun PulsoSettingsScreen(
                                     onCheckedChange = onBiometricToggle,
                                 )
                             },
+                        )
+                        NoctuaSurfaceDivider(startIndent = 16.dp)
+                        NoctuaListRow(
+                            title = strings.pinLockLabel,
+                            subtitle = if (settings.hasPinConfigured) {
+                                strings.pinLockSubtitleConfigured
+                            } else {
+                                strings.pinLockSubtitleNotConfigured
+                            },
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Pin,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            },
+                            hapticOnClick = true,
+                            onClick = { showPinDialog = true },
                         )
                         NoctuaSurfaceDivider(startIndent = 16.dp)
                         Column(
@@ -404,6 +523,69 @@ fun PulsoSettingsScreen(
                                 )
                             },
                         )
+                        NoctuaSurfaceDivider(startIndent = 16.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Schedule,
+                                        contentDescription = null,
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = strings.clockOffsetLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = colors.textPrimary,
+                                    )
+                                }
+                                if (settings.timeOffsetSeconds != 0) {
+                                    TextButton(onClick = { onTimeOffsetChange(0) }) {
+                                        Text(strings.clockOffsetReset, color = colors.primary)
+                                    }
+                                }
+                            }
+                            Text(
+                                text = strings.clockOffsetSubtitle(settings.timeOffsetSeconds),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(
+                                    onClick = { onTimeOffsetChange((settings.timeOffsetSeconds - 1).coerceIn(-120, 120)) },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Remove, contentDescription = "-1s", tint = colors.textSecondary)
+                                }
+                                Slider(
+                                    value = settings.timeOffsetSeconds.toFloat(),
+                                    onValueChange = { onTimeOffsetChange(it.roundToInt().coerceIn(-120, 120)) },
+                                    valueRange = -120f..120f,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { onTimeOffsetChange((settings.timeOffsetSeconds + 1).coerceIn(-120, 120)) },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "+1s", tint = colors.textSecondary)
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -427,6 +609,21 @@ fun PulsoSettingsScreen(
                         )
                         NoctuaSurfaceDivider(startIndent = 50.dp)
                         NoctuaListRow(
+                            title = strings.exportPdfLabel,
+                            subtitle = strings.exportPdfSubtitle,
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Rounded.PictureAsPdf,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            },
+                            hapticOnClick = true,
+                            onClick = { exportPdfLauncher.launch("pulso-recovery-sheet.pdf") },
+                        )
+                        NoctuaSurfaceDivider(startIndent = 50.dp)
+                        NoctuaListRow(
                             title = strings.importBackupLabel,
                             subtitle = strings.importBackupSubtitle,
                             leadingContent = {
@@ -439,6 +636,21 @@ fun PulsoSettingsScreen(
                             },
                             hapticOnClick = true,
                             onClick = { importBackupLauncher.launch(arrayOf("*/*")) },
+                        )
+                        NoctuaSurfaceDivider(startIndent = 50.dp)
+                        NoctuaListRow(
+                            title = strings.importUniversalLabel,
+                            subtitle = strings.importUniversalSubtitle,
+                            leadingContent = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            },
+                            hapticOnClick = true,
+                            onClick = { importUniversalLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                         )
                         NoctuaSurfaceDivider(startIndent = 50.dp)
                         NoctuaListRow(
@@ -532,6 +744,155 @@ fun PulsoSettingsScreen(
                 }
             },
         )
+    }
+
+    if (showPinDialog) {
+        PinConfigDialog(
+            hasPinConfigured = settings.hasPinConfigured,
+            strings = strings,
+            flagSecureEnabled = settings.flagSecureEnabled,
+            onDismiss = { showPinDialog = false },
+            onSave = { primary, duress ->
+                val ok = onConfigurePins(primary, duress)
+                primary.fill('\u0000')
+                duress?.fill('\u0000')
+                showPinDialog = false
+                if (ok) {
+                    Toast.makeText(context, strings.pinSavedToast, Toast.LENGTH_SHORT).show()
+                }
+            },
+            onRemove = {
+                onClearPins()
+                showPinDialog = false
+                Toast.makeText(context, strings.pinRemovedToast, Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+}
+
+@Composable
+private fun PinConfigDialog(
+    hasPinConfigured: Boolean,
+    strings: PulsoStrings,
+    flagSecureEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (CharArray, CharArray?) -> Unit,
+    onRemove: () -> Unit,
+) {
+    val colors = NoctuaThemeTokens.colors
+    val shapes = NoctuaThemeTokens.shapes
+
+    var primaryPin by remember { mutableStateOf("") }
+    var duressPin by remember { mutableStateOf("") }
+
+    val primaryDigits = primaryPin.filter { it.isDigit() }
+    val duressDigits = duressPin.filter { it.isDigit() }
+
+    val primaryTooShort = primaryDigits.isNotEmpty() && primaryDigits.length < 4
+    val duressTooShort = duressDigits.isNotEmpty() && duressDigits.length < 4
+    val samePin = duressDigits.isNotEmpty() && primaryDigits == duressDigits
+    val canSave = primaryDigits.length >= 4 && !duressTooShort && !samePin
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        val view = LocalView.current
+        SideEffect {
+            val window = (view.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                if (flagSecureEnabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+        }
+
+        NoctuaPanel(
+            elevated = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = strings.pinDialogTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = strings.pinDialogSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+                OutlinedTextField(
+                    value = primaryDigits,
+                    onValueChange = { if (it.length <= 8) primaryPin = it.filter(Char::isDigit) },
+                    label = { Text(strings.pinPrimaryLabel) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    isError = primaryTooShort,
+                    supportingText = if (primaryTooShort) {
+                        { Text(strings.pinMinLengthError, color = colors.danger) }
+                    } else null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = duressDigits,
+                    onValueChange = { if (it.length <= 8) duressPin = it.filter(Char::isDigit) },
+                    label = { Text(strings.pinDuressLabel) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    isError = duressTooShort || samePin,
+                    supportingText = when {
+                        samePin -> ({ Text(strings.pinSameError, color = colors.danger) })
+                        duressTooShort -> ({ Text(strings.pinMinLengthError, color = colors.danger) })
+                        else -> null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (hasPinConfigured) {
+                        TextButton(onClick = onRemove) {
+                            Text(strings.pinRemoveButton, color = colors.danger)
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(1.dp))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onDismiss) {
+                            Text(strings.cancel, color = colors.textMuted)
+                        }
+                        Button(
+                            enabled = canSave,
+                            onClick = {
+                                val dChars = if (duressDigits.isNotEmpty()) duressDigits.toCharArray() else null
+                                onSave(primaryDigits.toCharArray(), dChars)
+                            },
+                            shape = shapes.control,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary,
+                            ),
+                        ) {
+                            Text(strings.save, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

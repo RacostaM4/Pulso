@@ -122,6 +122,37 @@ data class PulsoStrings(
     val secondsSuffix: (Int) -> String,
     val minutesSuffix: (Int) -> String,
     val close: String,
+    // v0.2.0-alpha
+    val migrationImportSuccess: (Int) -> String,
+    val importUniversalLabel: String,
+    val importUniversalSubtitle: String,
+    val importUniversalSuccess: (Int, String) -> String,
+    val importUniversalError: String,
+    val clockOffsetLabel: String,
+    val clockOffsetSubtitle: (Int) -> String,
+    val clockOffsetReset: String,
+    val exportPdfLabel: String,
+    val exportPdfSubtitle: String,
+    val exportPdfSuccess: (Int) -> String,
+    val exportPdfError: String,
+    val pinLockLabel: String,
+    val pinLockSubtitleConfigured: String,
+    val pinLockSubtitleNotConfigured: String,
+    val pinDialogTitle: String,
+    val pinDialogSubtitle: String,
+    val pinPrimaryLabel: String,
+    val pinDuressLabel: String,
+    val pinMinLengthError: String,
+    val pinSameError: String,
+    val pinSavedToast: String,
+    val pinRemovedToast: String,
+    val pinRemoveButton: String,
+    val pinEnterHint: String,
+    val pinInvalidError: String,
+    val pinUseBiometric: String,
+    val hardwareSecurityLabel: String,
+    val shortcutScanQrShort: String,
+    val shortcutAddManualShort: String,
 )
 
 fun pulsoStrings(language: PulsoLanguage): PulsoStrings = when (language) {
@@ -245,6 +276,42 @@ fun pulsoStrings(language: PulsoLanguage): PulsoStrings = when (language) {
         secondsSuffix = { s -> "${s}s" },
         minutesSuffix = { m -> "${m} min" },
         close = "Cerrar",
+        migrationImportSuccess = { n -> "Migradas $n cuentas desde Google Authenticator" },
+        importUniversalLabel = "Importar universal (Aegis / 2FAS / andOTP / Google)",
+        importUniversalSubtitle = "Autodetecta JSON plano o URIs otpauth-migration://",
+        importUniversalSuccess = { n, fmt -> "Importadas $n cuentas ($fmt)" },
+        importUniversalError = "Formato no reconocido o archivo dañado",
+        clockOffsetLabel = "Ajuste manual de reloj",
+        clockOffsetSubtitle = { s ->
+            when {
+                s == 0 -> "Sin desfase (0 s · hora del sistema)"
+                s > 0 -> "Adelantado +${s} s"
+                else -> "Atrasado ${s} s"
+            }
+        },
+        clockOffsetReset = "Restablecer",
+        exportPdfLabel = "Hoja de recuperación PDF",
+        exportPdfSubtitle = "Genera un PDF imprimible 100% offline con QR",
+        exportPdfSuccess = { n -> "PDF de recuperación guardado ($n cuentas)" },
+        exportPdfError = "No se pudo generar el PDF de recuperación",
+        pinLockLabel = "PIN principal y de coacción",
+        pinLockSubtitleConfigured = "Configurado · PIN de coacción abre bóveda vacía",
+        pinLockSubtitleNotConfigured = "Opcional · añade bloqueo por PIN y modo señuelo",
+        pinDialogTitle = "Configurar PIN y coacción",
+        pinDialogSubtitle = "El PIN de coacción desbloquea una bóveda vacía sin borrar tus datos reales.",
+        pinPrimaryLabel = "PIN principal (mín. 4 dígitos)",
+        pinDuressLabel = "PIN de coacción (opcional, distinto)",
+        pinMinLengthError = "El PIN debe tener al menos 4 dígitos",
+        pinSameError = "El PIN de coacción debe ser distinto al principal",
+        pinSavedToast = "PIN actualizado",
+        pinRemovedToast = "PIN eliminado",
+        pinRemoveButton = "Quitar PIN",
+        pinEnterHint = "Introduce tu PIN",
+        pinInvalidError = "PIN incorrecto",
+        pinUseBiometric = "Usar biometría",
+        hardwareSecurityLabel = "Protección por hardware",
+        shortcutScanQrShort = "Escanear QR",
+        shortcutAddManualShort = "Añadir manual",
     )
 
     PulsoLanguage.EN -> PulsoStrings(
@@ -367,5 +434,41 @@ fun pulsoStrings(language: PulsoLanguage): PulsoStrings = when (language) {
         secondsSuffix = { s -> "${s}s" },
         minutesSuffix = { m -> "${m} min" },
         close = "Close",
+        migrationImportSuccess = { n -> "Migrated $n accounts from Google Authenticator" },
+        importUniversalLabel = "Universal import (Aegis / 2FAS / andOTP / Google)",
+        importUniversalSubtitle = "Auto-detects plain JSON or otpauth-migration:// URIs",
+        importUniversalSuccess = { n, fmt -> "Imported $n accounts ($fmt)" },
+        importUniversalError = "Unrecognized format or corrupted file",
+        clockOffsetLabel = "Manual clock offset",
+        clockOffsetSubtitle = { s ->
+            when {
+                s == 0 -> "No offset (0 s · system clock)"
+                s > 0 -> "Ahead +${s} s"
+                else -> "Behind ${s} s"
+            }
+        },
+        clockOffsetReset = "Reset",
+        exportPdfLabel = "Printable recovery PDF",
+        exportPdfSubtitle = "Generate a 100% offline PDF sheet with QR codes",
+        exportPdfSuccess = { n -> "Recovery PDF saved ($n accounts)" },
+        exportPdfError = "Could not generate recovery PDF",
+        pinLockLabel = "Primary & Duress PIN",
+        pinLockSubtitleConfigured = "Configured · Duress PIN opens an empty vault",
+        pinLockSubtitleNotConfigured = "Optional · add PIN lock and decoy vault mode",
+        pinDialogTitle = "Configure PIN & Duress",
+        pinDialogSubtitle = "The duress PIN unlocks an empty decoy vault without erasing real data.",
+        pinPrimaryLabel = "Primary PIN (min. 4 digits)",
+        pinDuressLabel = "Duress PIN (optional, different)",
+        pinMinLengthError = "PIN must be at least 4 digits",
+        pinSameError = "Duress PIN must differ from primary PIN",
+        pinSavedToast = "PIN updated",
+        pinRemovedToast = "PIN removed",
+        pinRemoveButton = "Remove PIN",
+        pinEnterHint = "Enter your PIN",
+        pinInvalidError = "Incorrect PIN",
+        pinUseBiometric = "Use biometrics",
+        hardwareSecurityLabel = "Hardware protection",
+        shortcutScanQrShort = "Scan QR",
+        shortcutAddManualShort = "Add manual",
     )
 }

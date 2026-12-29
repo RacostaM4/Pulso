@@ -1,5 +1,6 @@
 package com.noctuasilens.autenticador
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -37,6 +38,8 @@ import com.noctuasilens.core.design.designsystem.NoctuaSpotlightStep
 import com.noctuasilens.core.design.designsystem.rememberNoctuaSpotlightController
 import com.noctuasilens.core.security.AuthResult
 import com.noctuasilens.core.security.BiometricLockHelper
+import com.noctuasilens.core.security.NoctuaShortcutHelper
+import com.noctuasilens.core.security.NoctuaShortcutSpec
 import com.noctuasilens.core.security.SecureScreenEffect
 
 class MainActivity : FragmentActivity() {
@@ -46,6 +49,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleShortcutIntent(intent)
+        publishDynamicShortcuts(viewModel.uiState.value.settings.language)
 
         setContent {
             val uiState by viewModel.uiState.collectAsState()
@@ -123,6 +128,8 @@ class MainActivity : FragmentActivity() {
                     uiState.isLocked -> {
                         VaultLockScreen(
                             strings = strings,
+                            hasPinConfigured = uiState.settings.hasPinConfigured,
+                            biometricEnabled = uiState.settings.biometricLockEnabled,
                             onUnlockClick = {
                                 BiometricLockHelper.authenticate(
                                     activity = this@MainActivity,
@@ -134,6 +141,7 @@ class MainActivity : FragmentActivity() {
                                     }
                                 }
                             },
+                            onPinSubmit = viewModel::unlockWithPin,
                         )
                     }
 
@@ -163,7 +171,9 @@ class MainActivity : FragmentActivity() {
                                             onToggleFavorite = viewModel::toggleFavorite,
                                             onIncrementHotp = viewModel::incrementHotpCounter,
                                             onSaveEntry = viewModel::upsertEntry,
+                                            onImportEntries = viewModel::importEntries,
                                             onDeleteEntry = viewModel::deleteEntry,
+                                            onConsumeShortcutAction = viewModel::consumePendingShortcutAction,
                                             onOpenSettings = { viewModel.navigateTo(PulsoScreen.SETTINGS) },
                                             onLockNow = viewModel::lockNow,
                                         )
@@ -172,10 +182,14 @@ class MainActivity : FragmentActivity() {
                                     PulsoScreen.SETTINGS -> {
                                         PulsoSettingsScreen(
                                             settings = uiState.settings,
+                                            entries = uiState.entries,
                                             entryCount = uiState.entries.size,
                                             strings = strings,
                                             onBack = { viewModel.navigateTo(PulsoScreen.HOME) },
-                                            onLanguageChange = viewModel::setLanguage,
+                                            onLanguageChange = { lang ->
+                                                viewModel.setLanguage(lang)
+                                                publishDynamicShortcuts(lang)
+                                            },
                                             onThemeModeChange = viewModel::setThemeMode,
                                             onPersonalityChange = viewModel::setPersonality,
                                             onBiometricToggle = viewModel::setBiometricLockEnabled,
@@ -183,9 +197,13 @@ class MainActivity : FragmentActivity() {
                                             onClipboardClearChange = viewModel::setClipboardAutoClearSeconds,
                                             onHideCodesToggle = viewModel::setHideCodesByDefault,
                                             onFlagSecureToggle = viewModel::setFlagSecureEnabled,
+                                            onTimeOffsetChange = viewModel::setTimeOffsetSeconds,
+                                            onConfigurePins = viewModel::configurePins,
+                                            onClearPins = viewModel::clearPins,
                                             onExportBackup = viewModel::exportEncryptedBackup,
                                             onImportBackup = viewModel::importEncryptedBackup,
                                             onImportAegisJson = viewModel::importAegisJson,
+                                            onImportUniversal = viewModel::importUniversal,
                                             onReplayGuide = viewModel::replayGuideAndTour,
                                             onOpenAbout = { viewModel.navigateTo(PulsoScreen.ABOUT) },
                                         )
@@ -222,6 +240,12 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShortcutIntent(intent)
+    }
+
     override fun onPause() {
         super.onPause()
         viewModel.onBackground()
@@ -237,11 +261,50 @@ class MainActivity : FragmentActivity() {
         viewModel.onUserInteraction()
     }
 
+    private fun handleShortcutIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(EXTRA_SHORTCUT_ACTION) ?: return
+        viewModel.setPendingShortcutAction(action)
+        intent.removeExtra(EXTRA_SHORTCUT_ACTION)
+    }
+
+    private fun publishDynamicShortcuts(language: PulsoLanguage) {
+        val strings = pulsoStrings(language)
+        val scanIntent = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(EXTRA_SHORTCUT_ACTION, SHORTCUT_SCAN_QR)
+        }
+        val manualIntent = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(EXTRA_SHORTCUT_ACTION, SHORTCUT_ADD_MANUAL)
+        }
+        NoctuaShortcutHelper.publishDynamicShortcuts(
+            context = this,
+            shortcuts = listOf(
+                NoctuaShortcutSpec(
+                    id = SHORTCUT_SCAN_QR,
+                    shortLabel = strings.shortcutScanQrShort,
+                    longLabel = strings.scanQr,
+                    iconRes = R.mipmap.ic_launcher,
+                    intent = scanIntent,
+                ),
+                NoctuaShortcutSpec(
+                    id = SHORTCUT_ADD_MANUAL,
+                    shortLabel = strings.shortcutAddManualShort,
+                    longLabel = strings.manualEntry,
+                    iconRes = R.mipmap.ic_launcher,
+                    intent = manualIntent,
+                ),
+            ),
+        )
+    }
+
     private fun buildPulsoAboutConfig(): NoctuaAboutConfig = NoctuaAboutConfig(
         brand = NoctuaAppBrand.PULSO,
         appName = "Pulso",
-        versionName = "0.1.0-alpha",
-        versionCode = 1,
+        versionName = "0.2.0-alpha",
+        versionCode = 2,
         securityBadgeEs = "Nivel 1 · 100% Offline · AES-256-GCM · 0 red",
         securityBadgeEn = "Level 1 · 100% Offline · AES-256-GCM · 0 network",
         privacyPolicyUrl = "https://racostam4.github.io/Pulso/privacy.html",
@@ -284,4 +347,10 @@ class MainActivity : FragmentActivity() {
             ),
         ),
     )
+
+    companion object {
+        const val EXTRA_SHORTCUT_ACTION = "com.noctuasilens.autenticador.SHORTCUT_ACTION"
+        const val SHORTCUT_SCAN_QR = "scan_qr"
+        const val SHORTCUT_ADD_MANUAL = "add_manual"
+    }
 }

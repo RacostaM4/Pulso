@@ -55,4 +55,6 @@ data class PulsoSettings(
     val flagSecureEnabled: Boolean = true,
     val onboardingCompleted: Boolean = false,
     val spotlightTourCompleted: Boolean = false,
+    val timeOffsetSeconds: Int = 0,
+    val hasPinConfigured: Boolean = false,
 )

@@ -74,6 +74,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.noctuasilens.autenticador.domain.IssuerBrandCatalog
 import com.noctuasilens.autenticador.domain.OtpGenerator
 import com.noctuasilens.autenticador.domain.model.OtpEntry
 import com.noctuasilens.autenticador.domain.model.OtpType
@@ -106,7 +107,9 @@ fun PulsoHomeScreen(
     onToggleFavorite: (String) -> Unit,
     onIncrementHotp: (String) -> Unit,
     onSaveEntry: (OtpEntry) -> Unit,
+    onImportEntries: (List<OtpEntry>) -> Int = { list -> list.forEach(onSaveEntry); list.size },
     onDeleteEntry: (String) -> Unit,
+    onConsumeShortcutAction: () -> String? = { null },
     onOpenSettings: () -> Unit,
     onLockNow: () -> Unit,
     modifier: Modifier = Modifier,
@@ -129,6 +132,19 @@ fun PulsoHomeScreen(
     var editingEntry by remember { mutableStateOf<OtpEntry?>(null) }
     var showAddManualDialog by remember { mutableStateOf(false) }
     var entryPendingDelete by remember { mutableStateOf<OtpEntry?>(null) }
+
+    LaunchedEffect(uiState.pendingShortcutAction) {
+        when (onConsumeShortcutAction()) {
+            "scan_qr" -> showScannerDialog = true
+            "add_manual" -> {
+                editingEntry = null
+                showAddManualDialog = true
+            }
+            else -> Unit
+        }
+    }
+
+    val effectiveNowMs = nowMs + uiState.settings.timeOffsetSeconds * 1000L
 
     val availableTags = remember(uiState.entries) {
         uiState.entries
@@ -195,7 +211,7 @@ fun PulsoHomeScreen(
                             }
                         },
                         actions = {
-                            if (uiState.settings.biometricLockEnabled) {
+                            if (uiState.settings.biometricLockEnabled || uiState.settings.hasPinConfigured) {
                                 IconButton(onClick = {
                                     haptics.subtlePress()
                                     onLockNow()
@@ -371,8 +387,8 @@ fun PulsoHomeScreen(
                     // Global 30s TOTP ring spotlight anchor
                     Box(modifier = Modifier.noctuaSpotlightTarget("pulso_timer")) {
                         TotpCountdownRing(
-                            progress = OtpGenerator.progressFraction(30, nowMs),
-                            remainingSeconds = OtpGenerator.remainingSeconds(30, nowMs),
+                            progress = OtpGenerator.progressFraction(30, effectiveNowMs),
+                            remainingSeconds = OtpGenerator.remainingSeconds(30, effectiveNowMs),
                         )
                     }
                 }
@@ -422,15 +438,15 @@ fun PulsoHomeScreen(
                                 ) { _, entry ->
                                     val isRevealed = !uiState.settings.hideCodesByDefault ||
                                         entry.id in uiState.revealedEntryIds
-                                    val rawCode = remember(entry.secretBase32, entry.type, entry.counter, entry.digits, entry.algorithm, entry.periodSeconds, Math.floorDiv(nowMs, 1000L) / entry.periodSeconds.coerceAtLeast(1)) {
-                                        runCatching { OtpGenerator.generateCode(entry, nowMs) }
+                                    val rawCode = remember(entry.secretBase32, entry.type, entry.counter, entry.digits, entry.algorithm, entry.periodSeconds, Math.floorDiv(effectiveNowMs, 1000L) / entry.periodSeconds.coerceAtLeast(1)) {
+                                        runCatching { OtpGenerator.generateCode(entry, effectiveNowMs) }
                                             .getOrDefault("------")
                                     }
                                     OtpEntryCard(
                                         entry = entry,
                                         rawCode = rawCode,
                                         isRevealed = isRevealed,
-                                        nowMs = nowMs,
+                                        nowMs = effectiveNowMs,
                                         strings = strings,
                                         onToggleReveal = {
                                             haptics.subtlePress()
@@ -482,6 +498,15 @@ fun PulsoHomeScreen(
             onEntryScanned = { scanned ->
                 showScannerDialog = false
                 onSaveEntry(scanned)
+            },
+            onEntriesMigrated = { migrated ->
+                showScannerDialog = false
+                val added = onImportEntries(migrated)
+                Toast.makeText(
+                    context,
+                    strings.migrationImportSuccess(added),
+                    Toast.LENGTH_SHORT,
+                ).show()
             },
         )
     }
@@ -578,43 +603,66 @@ private fun OtpEntryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                val brand = remember(entry.issuer, entry.accountName) {
+                    IssuerBrandCatalog.resolve(entry.issuer, entry.accountName)
+                }
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(brand.backgroundColorArgb)),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = entry.issuer.ifBlank { entry.accountName },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = colors.textPrimary,
-                            fontWeight = FontWeight.Bold,
+                            text = brand.monogram,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color(brand.foregroundColorArgb),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
-                        if (entry.tag.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(NoctuaThemeTokens.shapes.micro)
-                                    .background(colors.primarySubtle)
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            ) {
-                                Text(
-                                    text = entry.tag,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.primary,
-                                    maxLines = 1,
-                                )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = entry.issuer.ifBlank { entry.accountName },
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (entry.tag.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(NoctuaThemeTokens.shapes.micro)
+                                        .background(colors.primarySubtle)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = entry.tag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.primary,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
-                    }
-                    if (entry.issuer.isNotBlank() && entry.accountName.isNotBlank()) {
-                        Text(
-                            text = entry.accountName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        if (entry.issuer.isNotBlank() && entry.accountName.isNotBlank()) {
+                            Text(
+                                text = entry.accountName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
 

@@ -73,6 +73,29 @@ object OtpGenerator {
     }
 
     /**
+     * Encodes raw secret bytes into an unpadded uppercase RFC 4648 Base32 string.
+     */
+    fun encodeBase32(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        val sb = StringBuilder((bytes.size * 8 + 4) / 5)
+        var buffer = 0
+        var bitsLeft = 0
+        for (b in bytes) {
+            buffer = (buffer shl 8) or (b.toInt() and 0xFF)
+            bitsLeft += 8
+            while (bitsLeft >= 5) {
+                bitsLeft -= 5
+                sb.append(alphabet[(buffer shr bitsLeft) and 0x1F])
+            }
+        }
+        if (bitsLeft > 0) {
+            sb.append(alphabet[(buffer shl (5 - bitsLeft)) and 0x1F])
+        }
+        return sb.toString()
+    }
+
+    /**
      * Generates an RFC 4226 HOTP code for [secretBytes] and [counter].
      */
     fun generateHotp(

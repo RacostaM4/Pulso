@@ -61,6 +61,7 @@ import com.google.zxing.MultiFormatReader
 import com.google.zxing.NotFoundException
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import com.noctuasilens.autenticador.domain.GoogleAuthMigrationParser
 import com.noctuasilens.autenticador.domain.OtpAuthUriCodec
 import com.noctuasilens.autenticador.domain.model.OtpEntry
 import com.noctuasilens.autenticador.ui.PulsoStrings
@@ -75,6 +76,7 @@ fun QrScannerDialog(
     strings: PulsoStrings,
     onDismiss: () -> Unit,
     onEntryScanned: (OtpEntry) -> Unit,
+    onEntriesMigrated: (List<OtpEntry>) -> Unit = { list -> list.forEach(onEntryScanned) },
 ) {
     val context = LocalContext.current
     val colors = NoctuaThemeTokens.colors
@@ -147,14 +149,28 @@ fun QrScannerDialog(
                     ) {
                         CameraQrPreview(
                             onQrTextDecoded = { raw ->
-                                val parsed = runCatching { OtpAuthUriCodec.parseUri(raw) }.getOrNull()
-                                if (parsed != null) {
-                                    haptics.securityConfirm()
-                                    onEntryScanned(parsed)
-                                    true
+                                if (GoogleAuthMigrationParser.isMigrationUri(raw)) {
+                                    val migrated = runCatching {
+                                        GoogleAuthMigrationParser.parseUri(raw)
+                                    }.getOrNull()
+                                    if (!migrated.isNullOrEmpty()) {
+                                        haptics.securityConfirm()
+                                        onEntriesMigrated(migrated)
+                                        true
+                                    } else {
+                                        scanError = strings.scannerInvalidQr
+                                        false
+                                    }
                                 } else {
-                                    scanError = strings.scannerInvalidQr
-                                    false
+                                    val parsed = runCatching { OtpAuthUriCodec.parseUri(raw) }.getOrNull()
+                                    if (parsed != null) {
+                                        haptics.securityConfirm()
+                                        onEntryScanned(parsed)
+                                        true
+                                    } else {
+                                        scanError = strings.scannerInvalidQr
+                                        false
+                                    }
                                 }
                             }
                         )
