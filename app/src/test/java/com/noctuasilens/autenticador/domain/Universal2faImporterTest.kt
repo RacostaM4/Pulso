@@ -157,4 +157,54 @@ class Universal2faImporterTest {
     fun rejectsUnknownJsonShape() {
         Universal2faImporter.import("""{"hello": "world"}""")
     }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsOversizedPayload() {
+        val oversized = "a".repeat(Universal2faImporter.MAX_IMPORT_CHARS + 1)
+        Universal2faImporter.import(oversized)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsTwoFasWithTooManyEntries() {
+        val svc = """{"name":"S","secret":"JBSWY3DPEHPK3PXP","otp":{"tokenType":"TOTP","period":30}}"""
+        val services = List(Universal2faImporter.MAX_ENTRIES + 1) { svc }.joinToString(",")
+        Universal2faImporter.importTwoFasJson("""{"services":[$services]}""")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsAndOtpWithTooManyEntries() {
+        val item = """{"secret":"JBSWY3DPEHPK3PXP","label":"S","type":"TOTP","period":30}"""
+        val items = List(Universal2faImporter.MAX_ENTRIES + 1) { item }.joinToString(",")
+        Universal2faImporter.importAndOtpJson("""[$items]""")
+    }
+
+    @Test
+    fun clampsPeriodAndSkipsOversizedSecretsInTwoFasAndAndOtp() {
+        val hugeSecret = "A".repeat(Universal2faImporter.MAX_SECRET_LENGTH + 8)
+        val twoFas = """
+            {
+              "services": [
+                { "name": "Low", "secret": "JBSWY3DPEHPK3PXP", "otp": { "tokenType": "TOTP", "period": 2 } },
+                { "name": "High", "secret": "JBSWY3DPEHPK3PXP", "otp": { "tokenType": "TOTP", "period": 999 } },
+                { "name": "Huge", "secret": "$hugeSecret", "otp": { "tokenType": "TOTP", "period": 30 } }
+              ]
+            }
+        """.trimIndent()
+        val twoFasEntries = Universal2faImporter.importTwoFasJson(twoFas)
+        assertEquals(2, twoFasEntries.size)
+        assertEquals(10, twoFasEntries[0].periodSeconds)
+        assertEquals(300, twoFasEntries[1].periodSeconds)
+
+        val andOtp = """
+            [
+              { "secret": "JBSWY3DPEHPK3PXP", "label": "Low", "type": "TOTP", "period": 0 },
+              { "secret": "JBSWY3DPEHPK3PXP", "label": "High", "type": "TOTP", "period": 600 },
+              { "secret": "$hugeSecret", "label": "Huge", "type": "TOTP", "period": 30 }
+            ]
+        """.trimIndent()
+        val andOtpEntries = Universal2faImporter.importAndOtpJson(andOtp)
+        assertEquals(2, andOtpEntries.size)
+        assertEquals(10, andOtpEntries[0].periodSeconds)
+        assertEquals(300, andOtpEntries[1].periodSeconds)
+    }
 }

@@ -68,12 +68,14 @@ import com.noctuasilens.autenticador.ui.PulsoStrings
 import com.noctuasilens.core.design.NoctuaThemeTokens
 import com.noctuasilens.core.design.designsystem.NoctuaPanel
 import com.noctuasilens.core.design.designsystem.rememberNoctuaHaptics
+import com.noctuasilens.core.security.DialogSecureScreenEffect
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun QrScannerDialog(
     strings: PulsoStrings,
+    flagSecureEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onEntryScanned: (OtpEntry) -> Unit,
     onEntriesMigrated: (List<OtpEntry>) -> Unit = { list -> list.forEach(onEntryScanned) },
@@ -107,6 +109,7 @@ fun QrScannerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        DialogSecureScreenEffect(enabled = flagSecureEnabled)
         NoctuaPanel(
             elevated = true,
             modifier = Modifier

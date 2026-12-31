@@ -107,6 +107,39 @@ class GoogleAuthMigrationParserTest {
         GoogleAuthMigrationParser.parsePayloadBytes(byteArrayOf(0x0A, 0x10, 0x01, 0x02))
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsOversizedBase64BeforeDecode() {
+        val oversized = "A".repeat(GoogleAuthMigrationParser.MAX_BASE64_LENGTH + 1)
+        GoogleAuthMigrationParser.decodeBase64Flexible(oversized)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsOversizedBase64WithWhitespaceBeforeDecode() {
+        val chunk = "A".repeat(76) + "\r\n"
+        val repeats = (GoogleAuthMigrationParser.MAX_BASE64_LENGTH / 76) + 2
+        GoogleAuthMigrationParser.decodeBase64Flexible(chunk.repeat(repeats))
+    }
+
+    @Test
+    fun handlesRepeatedSecretFieldUsingLatestValue() {
+        val msg = ByteArrayOutputStream().apply {
+            writeBytesField(1, secretBytes1)
+            writeBytesField(1, secretBytes2)
+            writeBytesField(2, "alice@example.com".toByteArray(Charsets.UTF_8))
+            writeBytesField(3, "TestSvc".toByteArray(Charsets.UTF_8))
+            writeVarintField(4, 1L)
+            writeVarintField(5, 1L)
+            writeVarintField(6, 2L)
+        }.toByteArray()
+        val payload = ByteArrayOutputStream().apply {
+            writeBytesField(1, msg)
+        }.toByteArray()
+
+        val entries = GoogleAuthMigrationParser.parsePayloadBytes(payload, nowMs = 100L)
+        assertEquals(1, entries.size)
+        assertEquals(OtpGenerator.encodeBase32(secretBytes2), entries[0].secretBase32)
+    }
+
     private fun encodeOtpParameters(
         secret: ByteArray,
         name: String,

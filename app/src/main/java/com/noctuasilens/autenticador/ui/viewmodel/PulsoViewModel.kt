@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import com.noctuasilens.autenticador.data.preferences.PulsoSettingsStore
 import com.noctuasilens.autenticador.data.storage.EncryptedOtpVaultRepository
 import com.noctuasilens.autenticador.domain.OtpAuthUriCodec
+import com.noctuasilens.autenticador.domain.PinBackoffPolicy
 import com.noctuasilens.autenticador.domain.TwoFaImportResult
 import com.noctuasilens.autenticador.domain.Universal2faImporter
 import com.noctuasilens.autenticador.domain.model.OtpEntry
@@ -42,12 +43,16 @@ data class PulsoUiState(
     val revealedEntryIds: Set<String> = emptySet(),
     val pendingShortcutAction: String? = null,
     val storageError: String? = null,
+    val vaultLoadFailed: Boolean = false,
+    val pinLockoutUntilMs: Long = 0L,
 )
 
 class PulsoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val settingsStore = PulsoSettingsStore(application)
     private val vaultRepository = EncryptedOtpVaultRepository(application)
+
+    internal var clockMs: () -> Long = System::currentTimeMillis
 
     private var lockManager: InactivityLockManager
     private var realEntriesCache: List<OtpEntry> = emptyList()
@@ -57,18 +62,30 @@ class PulsoViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         val loadedSettings = settingsStore.load()
+        val backoff = settingsStore.loadPinBackoff()
         val lockRequired = loadedSettings.biometricLockEnabled || loadedSettings.hasPinConfigured
         lockManager = InactivityLockManager(
             timeoutMs = loadedSettings.autoLockTimeoutMs,
             startLocked = lockRequired,
         )
-        val loadedEntries = runCatching { vaultRepository.loadEntries() }.getOrElse { emptyList() }
+        var loadFailed = false
+        var loadError: String? = null
+        val loadedEntries = try {
+            vaultRepository.loadEntries()
+        } catch (err: Exception) {
+            loadFailed = true
+            loadError = err.message ?: "Failed to load encrypted vault"
+            emptyList()
+        }
         realEntriesCache = loadedEntries
         _uiState.value = PulsoUiState(
-            entries = loadedEntries,
+            entries = if (lockRequired) emptyList() else loadedEntries,
             settings = loadedSettings,
             isLocked = lockRequired,
             isDecoyMode = false,
+            storageError = loadError,
+            vaultLoadFailed = loadFailed,
+            pinLockoutUntilMs = backoff.lockoutUntilMs,
         )
     }
 
@@ -110,7 +127,7 @@ class PulsoViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     isLocked = locked,
                     isDecoyMode = if (locked) false else it.isDecoyMode,
-                    entries = if (locked) realEntriesCache else it.entries,
+                    entries = if (locked) emptyList() else it.entries,
                     revealedEntryIds = if (locked) emptySet() else it.revealedEntryIds,
                 )
             }
@@ -118,31 +135,42 @@ class PulsoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun unlock() {
+        settingsStore.clearPinBackoff()
         lockManager.unlock()
         _uiState.update {
             it.copy(
                 isLocked = false,
                 isDecoyMode = false,
                 entries = realEntriesCache,
+                pinLockoutUntilMs = 0L,
             )
         }
     }
 
     fun unlockWithPin(pin: CharArray): DuressPinOutcome {
+        val nowMs = clockMs()
+        val backoff = settingsStore.loadPinBackoff()
+        if (PinBackoffPolicy.isLockedOut(backoff, nowMs)) {
+            _uiState.update { it.copy(pinLockoutUntilMs = backoff.lockoutUntilMs) }
+            return DuressPinOutcome.INVALID
+        }
         val record = settingsStore.loadPinRecord() ?: return DuressPinOutcome.INVALID
         val outcome = DuressPinManager.verify(record, pin)
         when (outcome) {
             DuressPinOutcome.PRIMARY_UNLOCK -> {
+                settingsStore.clearPinBackoff()
                 lockManager.unlock()
                 _uiState.update {
                     it.copy(
                         isLocked = false,
                         isDecoyMode = false,
                         entries = realEntriesCache,
+                        pinLockoutUntilMs = 0L,
                     )
                 }
             }
             DuressPinOutcome.DURESS_UNLOCK -> {
+                settingsStore.clearPinBackoff()
                 lockManager.unlock()
                 // Decoy mode: show an empty vault without mutating or erasing real encrypted data.
                 _uiState.update {
@@ -155,22 +183,30 @@ class PulsoViewModel(application: Application) : AndroidViewModel(application) {
                         selectedTag = null,
                         favoritesOnly = false,
                         activeScreen = PulsoScreen.HOME,
+                        pinLockoutUntilMs = 0L,
                     )
                 }
             }
-            DuressPinOutcome.INVALID -> Unit
+            DuressPinOutcome.INVALID -> {
+                val nextBackoff = PinBackoffPolicy.recordFailure(backoff, nowMs)
+                settingsStore.savePinBackoff(nextBackoff)
+                _uiState.update { it.copy(pinLockoutUntilMs = nextBackoff.lockoutUntilMs) }
+            }
         }
         return outcome
     }
 
     fun configurePins(primaryPin: CharArray, duressPin: CharArray?): Boolean {
+        if (_uiState.value.isDecoyMode) return false
         return runCatching {
             val record = DuressPinManager.createRecord(
                 primaryPin = primaryPin,
                 duressPin = duressPin?.takeIf { it.isNotEmpty() },
             )
             settingsStore.savePinRecord(record)
+            settingsStore.clearPinBackoff()
             updateSettings { it.copy(hasPinConfigured = true) }
+            _uiState.update { it.copy(pinLockoutUntilMs = 0L) }
             lockManager = InactivityLockManager(
                 timeoutMs = _uiState.value.settings.autoLockTimeoutMs,
                 startLocked = false,
@@ -180,8 +216,11 @@ class PulsoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearPins() {
+        if (_uiState.value.isDecoyMode) return
         settingsStore.clearPinRecord()
+        settingsStore.clearPinBackoff()
         updateSettings { it.copy(hasPinConfigured = false) }
+        _uiState.update { it.copy(pinLockoutUntilMs = 0L) }
         if (!_uiState.value.settings.biometricLockEnabled) {
             _uiState.update { it.copy(isLocked = false, isDecoyMode = false, entries = realEntriesCache) }
         }
@@ -194,7 +233,7 @@ class PulsoViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     isLocked = true,
                     isDecoyMode = false,
-                    entries = realEntriesCache,
+                    entries = emptyList(),
                     revealedEntryIds = emptySet(),
                 )
             }
@@ -260,23 +299,26 @@ class PulsoViewModel(application: Application) : AndroidViewModel(application) {
         persistEntries(next)
     }
 
-    fun importEntries(incoming: List<OtpEntry>): Int {
-        if (incoming.isEmpty()) return 0
+    private fun addNewEntries(incoming: List<OtpEntry>): List<OtpEntry> {
+        if (incoming.isEmpty() || _uiState.value.vaultLoadFailed) return emptyList()
         val current = _uiState.value.entries.toMutableList()
         val existingKeys = current.map { "${it.issuer}|${it.accountName}|${it.secretBase32}" }.toMutableSet()
-        var added = 0
+        val addedEntries = mutableListOf<OtpEntry>()
         for (entry in incoming) {
             val key = "${entry.issuer}|${entry.accountName}|${entry.secretBase32}"
             if (existingKeys.add(key)) {
-                current.add(entry.copy(id = entry.id.ifBlank { UUID.randomUUID().toString() }))
-                added += 1
+                val normalized = entry.copy(id = entry.id.ifBlank { UUID.randomUUID().toString() })
+                current.add(normalized)
+                addedEntries.add(normalized)
             }
         }
-        if (added > 0) {
+        if (addedEntries.isNotEmpty()) {
             persistEntries(current)
         }
-        return added
+        return addedEntries
     }
+
+    fun importEntries(incoming: List<OtpEntry>): Int = addNewEntries(incoming).size
 
     fun exportEncryptedBackup(passphrase: CharArray): ByteArray {
         val snapshot = PulsoVaultSnapshot(version = 1, entries = _uiState.value.entries)
@@ -295,8 +337,8 @@ class PulsoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importUniversal(raw: String): TwoFaImportResult {
         val result = Universal2faImporter.import(raw)
-        val added = importEntries(result.entries)
-        return result.copy(entries = result.entries.take(added))
+        val addedEntries = addNewEntries(result.entries)
+        return result.copy(entries = addedEntries)
     }
 
     fun setTimeOffsetSeconds(seconds: Int) {
@@ -316,6 +358,7 @@ class PulsoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setBiometricLockEnabled(enabled: Boolean) {
+        if (_uiState.value.isDecoyMode) return
         updateSettings { it.copy(biometricLockEnabled = enabled) }
         if (enabled) {
             lockManager = InactivityLockManager(
@@ -323,8 +366,13 @@ class PulsoViewModel(application: Application) : AndroidViewModel(application) {
                 startLocked = false,
             )
             lockManager.unlock()
-        } else {
-            _uiState.update { it.copy(isLocked = false) }
+        } else if (!_uiState.value.settings.hasPinConfigured) {
+            _uiState.update {
+                it.copy(
+                    isLocked = false,
+                    entries = realEntriesCache,
+                )
+            }
         }
     }
 
@@ -377,8 +425,12 @@ class PulsoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun persistEntries(entries: List<OtpEntry>) {
-        // In decoy mode, keep the real encrypted vault completely untouched on disk.
-        if (_uiState.value.isDecoyMode) {
+        val state = _uiState.value
+        // Fail closed: never overwrite an unreadable vault or mutate disk in decoy mode.
+        if (state.vaultLoadFailed) {
+            return
+        }
+        if (state.isDecoyMode) {
             _uiState.update { it.copy(entries = entries) }
             return
         }

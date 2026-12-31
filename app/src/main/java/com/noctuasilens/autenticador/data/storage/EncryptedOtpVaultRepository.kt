@@ -1,6 +1,7 @@
 package com.noctuasilens.autenticador.data.storage
 
 import android.content.Context
+import androidx.core.util.AtomicFile
 import com.noctuasilens.autenticador.domain.model.OtpEntry
 import com.noctuasilens.autenticador.domain.model.PulsoVaultSnapshot
 import com.noctuasilens.core.crypto.AesGcmCipher
@@ -9,17 +10,18 @@ import com.noctuasilens.core.crypto.CryptoWipe
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Atomic, encrypted on-disk vault repository inside `filesDir`.
  *
  * Uses a hardware/OS-backed AES-256-GCM key (`AndroidKeyStore`) with explicit AAD binding
- * and atomic temp-file swap to prevent torn writes.
+ * and [AtomicFile] writes to prevent torn writes and fail closed on corruption.
  */
 class EncryptedOtpVaultRepository(context: Context) {
 
     private val vaultFile = File(context.filesDir, VAULT_FILE_NAME)
-    private val tempFile = File(context.filesDir, "$VAULT_FILE_NAME.tmp")
+    private val atomicFile = AtomicFile(vaultFile)
     private val lock = Any()
 
     private val json = Json {
@@ -28,11 +30,15 @@ class EncryptedOtpVaultRepository(context: Context) {
     }
 
     fun loadEntries(): List<OtpEntry> = synchronized(lock) {
-        if (!vaultFile.exists() || vaultFile.length() == 0L) {
+        val backupFile = File("${vaultFile.path}.bak")
+        if (!vaultFile.exists() && !backupFile.exists()) {
             return emptyList()
         }
+        val envelope = atomicFile.readFully()
+        if (envelope.isEmpty()) {
+            throw IllegalStateException("Encrypted vault file is empty or corrupted")
+        }
         val key = AndroidKeyStoreProvider.getOrCreateAesKey(KEY_ALIAS)
-        val envelope = vaultFile.readBytes()
         val plaintext = AesGcmCipher.decrypt(envelope, key, VAULT_AAD)
         CryptoWipe.useAndWipe(plaintext) { bytes ->
             val snapshot = json.decodeFromString<PulsoVaultSnapshot>(String(bytes, Charsets.UTF_8))
@@ -52,10 +58,16 @@ class EncryptedOtpVaultRepository(context: Context) {
         if (parent != null && !parent.exists()) {
             parent.mkdirs()
         }
-        tempFile.writeBytes(envelope)
-        if (!tempFile.renameTo(vaultFile)) {
-            tempFile.copyTo(vaultFile, overwrite = true)
-            tempFile.delete()
+        var stream: FileOutputStream? = null
+        try {
+            stream = atomicFile.startWrite()
+            stream.write(envelope)
+            atomicFile.finishWrite(stream)
+        } catch (err: Exception) {
+            if (stream != null) {
+                atomicFile.failWrite(stream)
+            }
+            throw err
         }
     }
 

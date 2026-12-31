@@ -69,6 +69,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.noctuasilens.autenticador.data.export.RecoverySheetPdfGenerator
+import com.noctuasilens.autenticador.domain.BoundedStreamReader
 import com.noctuasilens.autenticador.domain.TwoFaImportResult
 import com.noctuasilens.autenticador.domain.model.OtpEntry
 import com.noctuasilens.autenticador.domain.model.PulsoLanguage
@@ -171,7 +172,9 @@ fun PulsoSettingsScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val bytes = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            context.contentResolver.openInputStream(uri)?.use {
+                BoundedStreamReader.readBytesWithLimit(it, BoundedStreamReader.MAX_IMPORT_BYTES)
+            }
         }.getOrNull()
         if (bytes != null && bytes.isNotEmpty()) {
             pendingImportBytes = bytes
@@ -186,8 +189,14 @@ fun PulsoSettingsScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         runCatching {
-            val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)
-                ?.use { it.readText() } ?: error("Cannot read file")
+            val bytes = context.contentResolver.openInputStream(uri)?.use {
+                BoundedStreamReader.readBytesWithLimit(it, BoundedStreamReader.MAX_IMPORT_BYTES)
+            } ?: error("Cannot read file")
+            val raw = try {
+                String(bytes, Charsets.UTF_8)
+            } finally {
+                bytes.fill(0)
+            }
             onImportAegisJson(raw)
         }.onSuccess { count ->
             Toast.makeText(context, strings.aegisImportSuccess(count), Toast.LENGTH_SHORT).show()
@@ -201,8 +210,14 @@ fun PulsoSettingsScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         runCatching {
-            val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)
-                ?.use { it.readText() } ?: error("Cannot read file")
+            val bytes = context.contentResolver.openInputStream(uri)?.use {
+                BoundedStreamReader.readBytesWithLimit(it, BoundedStreamReader.MAX_IMPORT_BYTES)
+            } ?: error("Cannot read file")
+            val raw = try {
+                String(bytes, Charsets.UTF_8)
+            } finally {
+                bytes.fill(0)
+            }
             onImportUniversal(raw)
         }.onSuccess { result ->
             Toast.makeText(

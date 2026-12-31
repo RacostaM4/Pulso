@@ -4,6 +4,7 @@ import com.noctuasilens.autenticador.domain.model.OtpAlgorithm
 import com.noctuasilens.autenticador.domain.model.OtpEntry
 import com.noctuasilens.autenticador.domain.model.OtpType
 import com.noctuasilens.autenticador.domain.model.PulsoVaultSnapshot
+import com.noctuasilens.core.crypto.Argon2idKeyDerivation
 import com.noctuasilens.core.crypto.PassphraseKeyDerivation
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -25,9 +26,16 @@ import java.util.UUID
  * Pure JVM codec for:
  * - `otpauth://totp/...` and `otpauth://hotp/...` URIs (RFC/Key Uri Format)
  * - Aegis plain JSON export (`db.entries`)
- * - Encrypted `.noctua2fa` backup envelopes via [PassphraseKeyDerivation] (PBKDF2-HMAC-SHA256 310k + AES-256-GCM)
+ * - Encrypted `.noctua2fa` backup envelopes via [Argon2idKeyDerivation] (v2 Argon2id + AES-256-GCM)
+ *   with legacy v1 PBKDF2-HMAC-SHA256 read compatibility via [PassphraseKeyDerivation]
  */
 object OtpAuthUriCodec {
+
+    const val MAX_IMPORT_CHARS = BoundedStreamReader.MAX_IMPORT_BYTES
+    const val MAX_ENTRIES = 2_000
+    const val MAX_SECRET_LENGTH = 512
+    const val MIN_PERIOD_SECONDS = 10
+    const val MAX_PERIOD_SECONDS = 300
 
     val BACKUP_AAD: ByteArray =
         "com.noctuasilens.autenticador:backup:v1".toByteArray(Charsets.UTF_8)
@@ -64,7 +72,13 @@ object OtpAuthUriCodec {
         val params = parseQueryParams(uri.rawQuery.orEmpty())
         val rawSecret = params["secret"]?.trim().orEmpty()
         require(rawSecret.isNotEmpty()) { "Missing 'secret' parameter in otpauth URI" }
+        require(rawSecret.length <= MAX_SECRET_LENGTH * 2) {
+            "Secret exceeds maximum allowed length ($MAX_SECRET_LENGTH chars)"
+        }
         val normalizedSecret = OtpGenerator.normalizeBase32(rawSecret)
+        require(normalizedSecret.length <= MAX_SECRET_LENGTH) {
+            "Secret exceeds maximum allowed length ($MAX_SECRET_LENGTH chars)"
+        }
         require(OtpGenerator.isValidBase32(normalizedSecret)) {
             "Invalid Base32 'secret' parameter in otpauth URI"
         }
@@ -83,9 +97,9 @@ object OtpAuthUriCodec {
         require(digits in 6..8) { "Digits must be between 6 and 8, got $digits" }
 
         val period = if (type == OtpType.TOTP) {
-            (params["period"]?.toIntOrNull() ?: 30).also {
-                require(it > 0) { "Period must be positive, got $it" }
-            }
+            val rawPeriod = params["period"]?.toIntOrNull() ?: 30
+            require(rawPeriod > 0) { "Period must be positive, got $rawPeriod" }
+            rawPeriod.coerceIn(MIN_PERIOD_SECONDS, MAX_PERIOD_SECONDS)
         } else {
             30
         }
@@ -148,6 +162,9 @@ object OtpAuthUriCodec {
         rawJson: String,
         nowMs: Long = System.currentTimeMillis(),
     ): List<OtpEntry> {
+        require(rawJson.length <= MAX_IMPORT_CHARS) {
+            "Aegis JSON exceeds maximum allowed size ($MAX_IMPORT_CHARS chars)"
+        }
         val root = json.parseToJsonElement(rawJson).jsonObject
         val db = root["db"]?.jsonObject
             ?: throw IllegalArgumentException("Missing 'db' object in Aegis JSON export")
@@ -159,6 +176,9 @@ object OtpAuthUriCodec {
 
         val entriesArray: JsonArray = db["entries"]?.jsonArray
             ?: throw IllegalArgumentException("Missing 'db.entries' array in Aegis JSON export")
+        require(entriesArray.size <= MAX_ENTRIES) {
+            "Aegis JSON exceeds maximum allowed entries ($MAX_ENTRIES)"
+        }
 
         val result = mutableListOf<OtpEntry>()
         for (element in entriesArray) {
@@ -172,7 +192,14 @@ object OtpAuthUriCodec {
 
             val info = obj["info"]?.jsonObject ?: continue
             val rawSecret = info["secret"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            if (rawSecret.isEmpty() || !OtpGenerator.isValidBase32(rawSecret)) continue
+            if (rawSecret.isEmpty() || rawSecret.length > MAX_SECRET_LENGTH * 2) continue
+            val normalizedSecret = OtpGenerator.normalizeBase32(rawSecret)
+            if (normalizedSecret.isEmpty() ||
+                normalizedSecret.length > MAX_SECRET_LENGTH ||
+                !OtpGenerator.isValidBase32(normalizedSecret)
+            ) {
+                continue
+            }
 
             val algoStr = info["algo"]?.jsonPrimitive?.contentOrNull?.uppercase() ?: "SHA1"
             val algorithm = when (algoStr) {
@@ -182,7 +209,8 @@ object OtpAuthUriCodec {
             }
 
             val digits = (info["digits"]?.jsonPrimitive?.intOrNull ?: 6).coerceIn(6, 8)
-            val period = (info["period"]?.jsonPrimitive?.intOrNull ?: 30).coerceAtLeast(1)
+            val period = (info["period"]?.jsonPrimitive?.intOrNull ?: 30)
+                .coerceIn(MIN_PERIOD_SECONDS, MAX_PERIOD_SECONDS)
             val counter = (info["counter"]?.jsonPrimitive?.longOrNull ?: 0L).coerceAtLeast(0L)
 
             val issuer = obj["issuer"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
@@ -199,7 +227,7 @@ object OtpAuthUriCodec {
                 id = id,
                 issuer = issuer,
                 accountName = name,
-                secretBase32 = OtpGenerator.normalizeBase32(rawSecret),
+                secretBase32 = normalizedSecret,
                 type = type,
                 algorithm = algorithm,
                 digits = digits,
@@ -214,21 +242,25 @@ object OtpAuthUriCodec {
     }
 
     /**
-     * Encrypts a [PulsoVaultSnapshot] into a portable `.noctua2fa` envelope using
-     * PBKDF2-HMAC-SHA256 (310k iterations) + AES-256-GCM.
+     * Encrypts a [PulsoVaultSnapshot] into a portable v2 `.noctua2fa` envelope using
+     * Argon2id (RFC 9106) + AES-256-GCM.
      */
     fun encryptBackup(
         snapshot: PulsoVaultSnapshot,
         passphrase: CharArray,
-        iterations: Int = PassphraseKeyDerivation.DEFAULT_ITERATIONS,
+        memoryKiB: Int = Argon2idKeyDerivation.DEFAULT_MEMORY_KIB,
+        iterations: Int = Argon2idKeyDerivation.DEFAULT_ITERATIONS,
+        parallelism: Int = Argon2idKeyDerivation.DEFAULT_PARALLELISM,
     ): ByteArray {
         val plaintext = json.encodeToString(snapshot).toByteArray(Charsets.UTF_8)
         return try {
-            PassphraseKeyDerivation.encryptWithPassphrase(
+            Argon2idKeyDerivation.encryptWithArgon2id(
                 plaintext = plaintext,
                 passphrase = passphrase,
                 aad = BACKUP_AAD,
+                memoryKiB = memoryKiB,
                 iterations = iterations,
+                parallelism = parallelism,
             )
         } finally {
             plaintext.fill(0)

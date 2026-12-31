@@ -2,6 +2,7 @@ package com.noctuasilens.autenticador.data.preferences
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.noctuasilens.autenticador.domain.PinBackoffState
 import com.noctuasilens.autenticador.domain.model.PulsoLanguage
 import com.noctuasilens.autenticador.domain.model.PulsoSettings
 import com.noctuasilens.core.crypto.DuressPinManager
@@ -81,6 +82,25 @@ class PulsoSettingsStore(context: Context) {
             .apply()
     }
 
+    fun loadPinBackoff(): PinBackoffState = PinBackoffState(
+        failedAttempts = prefs.getInt(KEY_PIN_FAILED_ATTEMPTS, 0).coerceAtLeast(0),
+        lockoutUntilMs = prefs.getLong(KEY_PIN_LOCKOUT_UNTIL_MS, 0L).coerceAtLeast(0L),
+    )
+
+    fun savePinBackoff(state: PinBackoffState) {
+        prefs.edit()
+            .putInt(KEY_PIN_FAILED_ATTEMPTS, state.failedAttempts.coerceAtLeast(0))
+            .putLong(KEY_PIN_LOCKOUT_UNTIL_MS, state.lockoutUntilMs.coerceAtLeast(0L))
+            .apply()
+    }
+
+    fun clearPinBackoff() {
+        prefs.edit()
+            .remove(KEY_PIN_FAILED_ATTEMPTS)
+            .remove(KEY_PIN_LOCKOUT_UNTIL_MS)
+            .apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "pulso_settings_prefs"
         private const val KEY_LANGUAGE = "language"
@@ -95,5 +115,7 @@ class PulsoSettingsStore(context: Context) {
         private const val KEY_SPOTLIGHT_DONE = "spotlight_done"
         private const val KEY_TIME_OFFSET_S = "time_offset_s"
         private const val KEY_PIN_RECORD = "duress_pin_record_v1"
+        private const val KEY_PIN_FAILED_ATTEMPTS = "pin_failed_attempts"
+        private const val KEY_PIN_LOCKOUT_UNTIL_MS = "pin_lockout_until_ms"
     }
 }

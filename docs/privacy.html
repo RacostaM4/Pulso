@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none';" />
+  <meta name="referrer" content="no-referrer" />
   <title>Política de Privacidad — Pulso | Noctua Security</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -25,7 +27,7 @@
       <ul>
         <li>Todas las cuentas 2FA (TOTP/HOTP) se almacenan exclusivamente en el almacenamiento privado de la aplicación cifradas con <strong>AES-256-GCM</strong> y una llave generada en <strong>AndroidKeyStore</strong>.</li>
         <li>La copia de seguridad del sistema está desactivada (<code>android:allowBackup="false"</code>).</li>
-        <li>Los respaldos exportados (<code>.noctua2fa</code>) se cifran con tu frase de paso usando <strong>PBKDF2-HMAC-SHA256</strong> (310,000 iteraciones) + <strong>AES-256-GCM</strong>.</li>
+        <li>Los respaldos exportados (<code>.noctua2fa</code>) se cifran con tu frase de paso usando <strong>Argon2id v2</strong> (RFC 9106) + <strong>AES-256-GCM</strong> (con compatibilidad de lectura para respaldos legacy v1 PBKDF2-HMAC-SHA256 de 310,000 iteraciones).</li>
       </ul>
 
       <h2>4. Permisos del sistema declarados</h2>

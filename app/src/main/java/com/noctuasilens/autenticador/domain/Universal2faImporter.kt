@@ -37,6 +37,10 @@ data class TwoFaImportResult(
  */
 object Universal2faImporter {
 
+    const val MAX_IMPORT_CHARS = OtpAuthUriCodec.MAX_IMPORT_CHARS
+    const val MAX_ENTRIES = OtpAuthUriCodec.MAX_ENTRIES
+    const val MAX_SECRET_LENGTH = OtpAuthUriCodec.MAX_SECRET_LENGTH
+
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
@@ -48,27 +52,40 @@ object Universal2faImporter {
         raw: String,
         nowMs: Long = System.currentTimeMillis(),
     ): TwoFaImportResult {
+        require(raw.length <= MAX_IMPORT_CHARS) {
+            "Import payload exceeds maximum allowed size ($MAX_IMPORT_CHARS chars)"
+        }
         val trimmed = raw.trim()
         require(trimmed.isNotEmpty()) { "Import payload is empty" }
 
         // 1. Google Authenticator migration URI(s)
         if (trimmed.startsWith("otpauth-migration://", ignoreCase = true)) {
-            val entries = trimmed.lineSequence()
-                .map { it.trim() }
-                .filter { GoogleAuthMigrationParser.isMigrationUri(it) }
-                .flatMap { GoogleAuthMigrationParser.parseUri(it, nowMs).asSequence() }
-                .toList()
+            val entries = mutableListOf<OtpEntry>()
+            for (line in trimmed.lineSequence()) {
+                val clean = line.trim()
+                if (!GoogleAuthMigrationParser.isMigrationUri(clean)) continue
+                val batch = GoogleAuthMigrationParser.parseUri(clean, nowMs)
+                require(entries.size + batch.size <= MAX_ENTRIES) {
+                    "Import payload exceeds maximum allowed entries ($MAX_ENTRIES)"
+                }
+                entries.addAll(batch)
+            }
             require(entries.isNotEmpty()) { "No valid entries found in otpauth-migration URI" }
             return TwoFaImportResult(TwoFaImportFormat.GOOGLE_MIGRATION, entries)
         }
 
         // 2. Standard otpauth:// URI(s)
         if (trimmed.startsWith("otpauth://", ignoreCase = true)) {
-            val entries = trimmed.lineSequence()
-                .map { it.trim() }
-                .filter { it.startsWith("otpauth://", ignoreCase = true) }
-                .mapNotNull { line -> runCatching { OtpAuthUriCodec.parseUri(line, nowMs) }.getOrNull() }
-                .toList()
+            val entries = mutableListOf<OtpEntry>()
+            for (line in trimmed.lineSequence()) {
+                val clean = line.trim()
+                if (!clean.startsWith("otpauth://", ignoreCase = true)) continue
+                val parsed = runCatching { OtpAuthUriCodec.parseUri(clean, nowMs) }.getOrNull() ?: continue
+                require(entries.size < MAX_ENTRIES) {
+                    "Import payload exceeds maximum allowed entries ($MAX_ENTRIES)"
+                }
+                entries.add(parsed)
+            }
             require(entries.isNotEmpty()) { "No valid otpauth:// entries found" }
             return TwoFaImportResult(TwoFaImportFormat.OTPAUTH_URI, entries)
         }
@@ -107,6 +124,9 @@ object Universal2faImporter {
         rawJson: String,
         nowMs: Long = System.currentTimeMillis(),
     ): List<OtpEntry> {
+        require(rawJson.length <= MAX_IMPORT_CHARS) {
+            "2FAS JSON exceeds maximum allowed size ($MAX_IMPORT_CHARS chars)"
+        }
         val root = json.parseToJsonElement(rawJson).jsonObject
         return importTwoFasObject(root, nowMs)
     }
@@ -126,12 +146,22 @@ object Universal2faImporter {
 
         val services = root["services"]?.jsonArray
             ?: throw IllegalArgumentException("Missing 'services' array in 2FAS JSON export")
+        require(services.size <= MAX_ENTRIES) {
+            "2FAS JSON exceeds maximum allowed entries ($MAX_ENTRIES)"
+        }
 
         val result = mutableListOf<OtpEntry>()
         for (el in services) {
             val svc = el as? JsonObject ?: continue
             val rawSecret = svc["secret"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            if (rawSecret.isEmpty() || !OtpGenerator.isValidBase32(rawSecret)) continue
+            if (rawSecret.isEmpty() || rawSecret.length > MAX_SECRET_LENGTH * 2) continue
+            val normalizedSecret = OtpGenerator.normalizeBase32(rawSecret)
+            if (normalizedSecret.isEmpty() ||
+                normalizedSecret.length > MAX_SECRET_LENGTH ||
+                !OtpGenerator.isValidBase32(normalizedSecret)
+            ) {
+                continue
+            }
 
             val otp = svc["otp"] as? JsonObject
             val tokenTypeStr = otp?.get("tokenType")?.jsonPrimitive?.contentOrNull?.uppercase() ?: "TOTP"
@@ -149,7 +179,8 @@ object Universal2faImporter {
             }
 
             val digits = (otp?.get("digits")?.jsonPrimitive?.intOrNull ?: 6).coerceIn(6, 8)
-            val period = (otp?.get("period")?.jsonPrimitive?.intOrNull ?: 30).coerceAtLeast(1)
+            val period = (otp?.get("period")?.jsonPrimitive?.intOrNull ?: 30)
+                .coerceIn(OtpAuthUriCodec.MIN_PERIOD_SECONDS, OtpAuthUriCodec.MAX_PERIOD_SECONDS)
             val counter = (otp?.get("counter")?.jsonPrimitive?.longOrNull ?: 0L).coerceAtLeast(0L)
 
             val serviceName = svc["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
@@ -164,7 +195,7 @@ object Universal2faImporter {
                 accountName = account.ifEmpty {
                     if (otpIssuer.isNotEmpty() && serviceName != otpIssuer) serviceName else ""
                 },
-                secretBase32 = OtpGenerator.normalizeBase32(rawSecret),
+                secretBase32 = normalizedSecret,
                 type = type,
                 algorithm = algorithm,
                 digits = digits,
@@ -184,16 +215,29 @@ object Universal2faImporter {
         rawJson: String,
         nowMs: Long = System.currentTimeMillis(),
     ): List<OtpEntry> {
+        require(rawJson.length <= MAX_IMPORT_CHARS) {
+            "andOTP JSON exceeds maximum allowed size ($MAX_IMPORT_CHARS chars)"
+        }
         val array = json.parseToJsonElement(rawJson).jsonArray
         return importAndOtpArray(array, nowMs)
     }
 
     private fun importAndOtpArray(array: JsonArray, nowMs: Long): List<OtpEntry> {
+        require(array.size <= MAX_ENTRIES) {
+            "andOTP JSON exceeds maximum allowed entries ($MAX_ENTRIES)"
+        }
         val result = mutableListOf<OtpEntry>()
         for (el in array) {
             val obj = el as? JsonObject ?: continue
             val rawSecret = obj["secret"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            if (rawSecret.isEmpty() || !OtpGenerator.isValidBase32(rawSecret)) continue
+            if (rawSecret.isEmpty() || rawSecret.length > MAX_SECRET_LENGTH * 2) continue
+            val normalizedSecret = OtpGenerator.normalizeBase32(rawSecret)
+            if (normalizedSecret.isEmpty() ||
+                normalizedSecret.length > MAX_SECRET_LENGTH ||
+                !OtpGenerator.isValidBase32(normalizedSecret)
+            ) {
+                continue
+            }
 
             val typeStr = obj["type"]?.jsonPrimitive?.contentOrNull?.uppercase() ?: "TOTP"
             val type = when (typeStr) {
@@ -210,7 +254,8 @@ object Universal2faImporter {
             }
 
             val digits = (obj["digits"]?.jsonPrimitive?.intOrNull ?: 6).coerceIn(6, 8)
-            val period = (obj["period"]?.jsonPrimitive?.intOrNull ?: 30).coerceAtLeast(1)
+            val period = (obj["period"]?.jsonPrimitive?.intOrNull ?: 30)
+                .coerceIn(OtpAuthUriCodec.MIN_PERIOD_SECONDS, OtpAuthUriCodec.MAX_PERIOD_SECONDS)
             val counter = (obj["counter"]?.jsonPrimitive?.longOrNull ?: 0L).coerceAtLeast(0L)
 
             var issuer = obj["issuer"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
@@ -235,7 +280,7 @@ object Universal2faImporter {
                 id = UUID.randomUUID().toString(),
                 issuer = issuer,
                 accountName = label,
-                secretBase32 = OtpGenerator.normalizeBase32(rawSecret),
+                secretBase32 = normalizedSecret,
                 type = type,
                 algorithm = algorithm,
                 digits = digits,

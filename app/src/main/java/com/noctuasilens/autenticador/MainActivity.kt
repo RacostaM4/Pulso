@@ -303,8 +303,8 @@ class MainActivity : FragmentActivity() {
     private fun buildPulsoAboutConfig(): NoctuaAboutConfig = NoctuaAboutConfig(
         brand = NoctuaAppBrand.PULSO,
         appName = "Pulso",
-        versionName = "0.2.0-alpha",
-        versionCode = 2,
+        versionName = "0.2.1-alpha",
+        versionCode = 3,
         securityBadgeEs = "Nivel 1 · 100% Offline · AES-256-GCM · 0 red",
         securityBadgeEn = "Level 1 · 100% Offline · AES-256-GCM · 0 network",
         privacyPolicyUrl = "https://racostam4.github.io/Pulso/privacy.html",
@@ -321,7 +321,7 @@ class MainActivity : FragmentActivity() {
             ),
             NoctuaFaqItem(
                 question = "¿Qué pasa si cambio de teléfono?",
-                answer = "Exporta un respaldo cifrado .noctua2fa desde Ajustes usando una frase de paso fuerte (mínimo 8 caracteres). Se cifra con PBKDF2-HMAC-SHA256 (310,000 iteraciones) + AES-256-GCM.",
+                answer = "Exporta un respaldo cifrado .noctua2fa desde Ajustes usando una frase de paso fuerte (mínimo 8 caracteres). Se cifra con Argon2id v2 (RFC 9106) + AES-256-GCM y mantiene compatibilidad de lectura con respaldos legacy v1 (PBKDF2-HMAC-SHA256, 310,000 iteraciones).",
             ),
             NoctuaFaqItem(
                 question = "¿Para qué pide Pulso permiso de cámara?",
@@ -339,7 +339,7 @@ class MainActivity : FragmentActivity() {
             ),
             NoctuaFaqItem(
                 question = "What happens if I switch phones?",
-                answer = "Export an encrypted .noctua2fa backup from Settings with a strong passphrase (8+ characters). It is protected with PBKDF2-HMAC-SHA256 (310,000 iterations) + AES-256-GCM.",
+                answer = "Export an encrypted .noctua2fa backup from Settings with a strong passphrase (8+ characters). It is protected with Argon2id v2 (RFC 9106) + AES-256-GCM, with read compatibility for legacy v1 backups (PBKDF2-HMAC-SHA256, 310,000 iterations).",
             ),
             NoctuaFaqItem(
                 question = "Why does Pulso request camera permission?",

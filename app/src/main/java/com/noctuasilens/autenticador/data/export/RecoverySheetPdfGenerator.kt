@@ -121,9 +121,12 @@ object RecoverySheetPdfGenerator {
                     val uri = OtpAuthUriCodec.toUri(entry)
                     val qrBitmap = renderQrBitmap(uri, QR_SIZE_PX)
                     if (qrBitmap != null) {
-                        val dst = RectF(qrLeft, qrTop, qrLeft + qrSizePt, qrTop + qrSizePt)
-                        canvas.drawBitmap(qrBitmap, null, dst, null)
-                        qrBitmap.recycle()
+                        try {
+                            val dst = RectF(qrLeft, qrTop, qrLeft + qrSizePt, qrTop + qrSizePt)
+                            canvas.drawBitmap(qrBitmap, null, dst, null)
+                        } finally {
+                            qrBitmap.recycle()
+                        }
                     }
 
                     val textX = rect.left + 14f

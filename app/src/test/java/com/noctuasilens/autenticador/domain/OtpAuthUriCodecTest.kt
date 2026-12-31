@@ -4,6 +4,10 @@ import com.noctuasilens.autenticador.domain.model.OtpAlgorithm
 import com.noctuasilens.autenticador.domain.model.OtpEntry
 import com.noctuasilens.autenticador.domain.model.OtpType
 import com.noctuasilens.autenticador.domain.model.PulsoVaultSnapshot
+import com.noctuasilens.core.crypto.Argon2idKeyDerivation
+import com.noctuasilens.core.crypto.PassphraseKeyDerivation
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -128,8 +132,10 @@ class OtpAuthUriCodecTest {
         val encrypted = OtpAuthUriCodec.encryptBackup(
             snapshot = snapshot,
             passphrase = "strong-test-passphrase".toCharArray(),
-            iterations = 100_000,
+            memoryKiB = Argon2idKeyDerivation.MIN_MEMORY_KIB,
+            iterations = Argon2idKeyDerivation.MIN_ITERATIONS,
         )
+        assertEquals(Argon2idKeyDerivation.BACKUP_VERSION_2, encrypted[0])
         val decrypted = OtpAuthUriCodec.decryptBackup(
             backupBytes = encrypted,
             passphrase = "strong-test-passphrase".toCharArray(),
@@ -146,5 +152,108 @@ class OtpAuthUriCodecTest {
             threw = true
         }
         assertTrue("Expected AEADBadTagException on wrong passphrase", threw)
+    }
+
+    @Test
+    fun decryptBackup_supportsLegacyV1Pbkdf2Envelope() {
+        val snapshot = PulsoVaultSnapshot(
+            version = 1,
+            entries = listOf(
+                OtpEntry(
+                    id = "legacy-1",
+                    issuer = "Legacy",
+                    accountName = "user@noctuasecurity.org",
+                    secretBase32 = "JBSWY3DPEHPK3PXP",
+                    type = OtpType.TOTP,
+                    algorithm = OtpAlgorithm.SHA1,
+                    digits = 6,
+                    periodSeconds = 30,
+                )
+            ),
+        )
+        val json = Json { encodeDefaults = true }
+        val plaintext = json.encodeToString(snapshot).toByteArray(Charsets.UTF_8)
+        val legacyV1 = PassphraseKeyDerivation.encryptWithPassphrase(
+            plaintext = plaintext,
+            passphrase = "legacy-passphrase-ok".toCharArray(),
+            aad = OtpAuthUriCodec.BACKUP_AAD,
+            iterations = PassphraseKeyDerivation.DEFAULT_ITERATIONS,
+        )
+        assertEquals(0x01.toByte(), legacyV1[0])
+
+        val decrypted = OtpAuthUriCodec.decryptBackup(
+            backupBytes = legacyV1,
+            passphrase = "legacy-passphrase-ok".toCharArray(),
+        )
+        assertEquals(snapshot, decrypted)
+    }
+
+    @Test
+    fun parseUri_clampsPeriodToSafeBounds() {
+        val low = OtpAuthUriCodec.parseUri("otpauth://totp/Test:a?secret=JBSWY3DPEHPK3PXP&period=1")
+        assertEquals(10, low.periodSeconds)
+        val high = OtpAuthUriCodec.parseUri("otpauth://totp/Test:b?secret=JBSWY3DPEHPK3PXP&period=9999")
+        assertEquals(300, high.periodSeconds)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun parseUri_rejectsOversizedSecret() {
+        val oversizedSecret = "A".repeat(OtpAuthUriCodec.MAX_SECRET_LENGTH + 8)
+        OtpAuthUriCodec.parseUri("otpauth://totp/Test:c?secret=$oversizedSecret")
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun importAegisPlainJson_rejectsOversizedJson() {
+        val oversized = " ".repeat(OtpAuthUriCodec.MAX_IMPORT_CHARS + 1)
+        OtpAuthUriCodec.importAegisPlainJson(oversized)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun importAegisPlainJson_rejectsTooManyEntries() {
+        val entryJson = """{"type":"totp","uuid":"u","name":"a","issuer":"i","info":{"secret":"JBSWY3DPEHPK3PXP","algo":"SHA1","digits":6,"period":30}}"""
+        val entries = List(OtpAuthUriCodec.MAX_ENTRIES + 1) { entryJson }.joinToString(",")
+        val payload = """{"version":1,"header":{"slots":null},"db":{"version":2,"entries":[$entries]}}"""
+        OtpAuthUriCodec.importAegisPlainJson(payload)
+    }
+
+    @Test
+    fun importAegisPlainJson_clampsPeriodAndSkipsOversizedSecret() {
+        val hugeSecret = "A".repeat(OtpAuthUriCodec.MAX_SECRET_LENGTH + 8)
+        val aegisJson = """
+            {
+              "version": 1,
+              "header": { "slots": null, "params": null },
+              "db": {
+                "version": 2,
+                "entries": [
+                  {
+                    "type": "totp",
+                    "uuid": "ok-low",
+                    "name": "low",
+                    "issuer": "Svc",
+                    "info": { "secret": "JBSWY3DPEHPK3PXP", "algo": "SHA1", "digits": 6, "period": 3 }
+                  },
+                  {
+                    "type": "totp",
+                    "uuid": "ok-high",
+                    "name": "high",
+                    "issuer": "Svc",
+                    "info": { "secret": "JBSWY3DPEHPK3PXP", "algo": "SHA1", "digits": 6, "period": 900 }
+                  },
+                  {
+                    "type": "totp",
+                    "uuid": "skip-huge",
+                    "name": "huge",
+                    "issuer": "Svc",
+                    "info": { "secret": "$hugeSecret", "algo": "SHA1", "digits": 6, "period": 30 }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val imported = OtpAuthUriCodec.importAegisPlainJson(aegisJson)
+        assertEquals(2, imported.size)
+        assertEquals(10, imported[0].periodSeconds)
+        assertEquals(300, imported[1].periodSeconds)
     }
 }

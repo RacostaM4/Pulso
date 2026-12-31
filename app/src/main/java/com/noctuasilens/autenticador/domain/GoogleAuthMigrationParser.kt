@@ -113,6 +113,7 @@ object GoogleAuthMigrationParser {
 
                 when (fieldNumber) {
                     1 -> if (wireType == WIRE_LENGTH_DELIMITED) {
+                        secretBytes.fill(0)
                         secretBytes = reader.readBytes()
                     } else {
                         reader.skipField(wireType)
@@ -179,6 +180,7 @@ object GoogleAuthMigrationParser {
             }
 
             val secretBase32 = OtpGenerator.encodeBase32(secretBytes)
+            if (secretBase32.length > OtpAuthUriCodec.MAX_SECRET_LENGTH) return null
             return OtpEntry(
                 id = UUID.randomUUID().toString(),
                 issuer = finalIssuer,
@@ -215,21 +217,35 @@ object GoogleAuthMigrationParser {
      * Decodes either URL-safe (`-`, `_`) or standard (`+`, `/`) Base64 with or without padding.
      */
     internal fun decodeBase64Flexible(input: String): ByteArray {
-        val compact = input.trim()
-            .replace("\r", "")
-            .replace("\n", "")
-            .replace(" ", "")
+        val sb = StringBuilder(minOf(input.length, MAX_BASE64_LENGTH))
+        for (ch in input) {
+            if (ch == '\r' || ch == '\n' || ch == ' ' || ch == '\t') continue
+            if (sb.length >= MAX_BASE64_LENGTH) {
+                throw IllegalArgumentException(
+                    "Base64 payload exceeds maximum allowed length ($MAX_BASE64_LENGTH chars)"
+                )
+            }
+            sb.append(
+                when (ch) {
+                    '-' -> '+'
+                    '_' -> '/'
+                    else -> ch
+                }
+            )
+        }
+        val compact = sb.toString()
         require(compact.isNotEmpty()) { "Base64 payload is empty" }
+        require(compact.length <= MAX_BASE64_LENGTH) {
+            "Base64 payload exceeds maximum allowed length ($MAX_BASE64_LENGTH chars)"
+        }
 
-        val standard = compact
-            .replace('-', '+')
-            .replace('_', '/')
-        val padRemainder = standard.length % 4
-        val padded = if (padRemainder == 0) standard else standard + "=".repeat(4 - padRemainder)
+        val padRemainder = compact.length % 4
+        val padded = if (padRemainder == 0) compact else compact + "=".repeat(4 - padRemainder)
         return Base64.getDecoder().decode(padded)
     }
 
     private const val MAX_PAYLOAD_BYTES = 64 * 1024
+    internal const val MAX_BASE64_LENGTH = ((MAX_PAYLOAD_BYTES + 2) / 3) * 4 + 4
     private const val MAX_ENTRIES = 250
     private const val WIRE_VARINT = 0
     private const val WIRE_64BIT = 1

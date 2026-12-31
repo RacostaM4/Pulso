@@ -494,6 +494,7 @@ fun PulsoHomeScreen(
     if (showScannerDialog) {
         QrScannerDialog(
             strings = strings,
+            flagSecureEnabled = uiState.settings.flagSecureEnabled,
             onDismiss = { showScannerDialog = false },
             onEntryScanned = { scanned ->
                 showScannerDialog = false
